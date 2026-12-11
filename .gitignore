@@ -2,3 +2,7 @@ __pycache__/
 *.py[cod]
 _snap_skill_tmp_*.html
 .DS_Store
+
+# 本地生成物（2026-12-11 归档整理）
+.playwright-mcp/
+reports/
