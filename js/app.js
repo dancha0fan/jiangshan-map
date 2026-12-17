@@ -993,6 +993,14 @@
           this.locale === 'en' ? 'Enter year (negative for BCE)' : '输入年份（负数为公元前）'
         );
       }
+      const yearGoBtn = this._id('act-year-go');
+      if (yearGoBtn) {
+        yearGoBtn.textContent = this.locale === 'en' ? 'Go' : '跳转';
+        yearGoBtn.setAttribute(
+          'aria-label',
+          this.locale === 'en' ? 'Jump to year' : '跳转年份'
+        );
+      }
       const scrubberDock = this._id('scrubber-dock');
       if (scrubberDock) {
         scrubberDock.setAttribute(
@@ -6307,6 +6315,10 @@
     _syncChallengeScrubberState(locked) {
       const dock = this._id('scrubber-dock');
       if (dock) dock.classList.toggle('is-challenge-locked', Boolean(locked));
+      if (locked) {
+        const stepper = dock ? dock.querySelector('.year-stepper') : null;
+        if (stepper) stepper.classList.remove('is-mobile-editing');
+      }
       for (const id of ['act-autoplay', 'act-step-prev', 'act-step-next', 'inp-year']) {
         const el = this._id(id);
         if (el) el.disabled = Boolean(locked);
@@ -7627,7 +7639,7 @@
           searchBox.addEventListener('click', () => {
             if (window.innerWidth <= 640 && !searchBox.classList.contains('is-expanded')) {
               searchBox.classList.add('is-expanded');
-              setTimeout(() => searchInp.focus(), 20);
+              searchInp.focus();
             }
           });
         }
@@ -7852,11 +7864,63 @@
         }
       });
 
-      this._id('inp-year').addEventListener('change', (e) => {
-        if (this.challenge) return;
-        this.stopAutoplay();
-        this.jumpToYear(Number(e.target.value));
-      });
+      const inpYearEl = this._id('inp-year');
+      const yearStepperEl = inpYearEl ? inpYearEl.closest('.year-stepper') : null;
+      const yearGoBtn = this._id('act-year-go');
+      const scrubberBubble = this._id('scrubber-Bubble');
+      const closeMobileYearEditor = () => {
+        if (yearStepperEl) yearStepperEl.classList.remove('is-mobile-editing');
+      };
+      const commitYearInput = () => {
+        if (!inpYearEl) return;
+        if (!this.challenge) {
+          this.stopAutoplay();
+          const val = Number(inpYearEl.value);
+          if (Number.isFinite(val)) {
+            this.jumpToYear(val);
+          }
+        }
+        closeMobileYearEditor();
+      };
+      if (inpYearEl) {
+        inpYearEl.addEventListener('change', () => commitYearInput());
+        inpYearEl.addEventListener('blur', () => {
+          setTimeout(() => {
+            if (
+              yearStepperEl &&
+              (!document.activeElement || !yearStepperEl.contains(document.activeElement))
+            ) {
+              closeMobileYearEditor();
+            }
+          }, 120);
+        });
+      }
+      if (yearGoBtn) {
+        yearGoBtn.addEventListener('pointerdown', (e) => e.preventDefault());
+        yearGoBtn.addEventListener('click', () => {
+          commitYearInput();
+          if (inpYearEl) inpYearEl.blur();
+        });
+      }
+      if (scrubberBubble && inpYearEl && yearStepperEl) {
+        scrubberBubble.addEventListener('click', () => {
+          if (window.innerWidth > 640 || this.challenge) return;
+          this.stopAutoplay();
+          yearStepperEl.classList.add('is-mobile-editing');
+          inpYearEl.value = this.year === 0 ? 1 : this.year;
+          inpYearEl.focus();
+          inpYearEl.select();
+        });
+        document.addEventListener('pointerdown', (e) => {
+          if (
+            yearStepperEl.classList.contains('is-mobile-editing') &&
+            !yearStepperEl.contains(e.target) &&
+            !scrubberBubble.contains(e.target)
+          ) {
+            closeMobileYearEditor();
+          }
+        });
+      }
       const stepPrevBtn = this._id('act-step-prev');
       if (stepPrevBtn) {
         stepPrevBtn.addEventListener('click', () => this.stepTimelineNode(-1));
