@@ -2416,6 +2416,10 @@ h2 {
   margin-right: 2px;
 }
 
+.year-mobile-go-btn {
+  display: none;
+}
+
 .is-hidden {
   display: none !important;
 }
@@ -2730,14 +2734,14 @@ html[lang="en"] .genealogy-list li {
     right: 8px;
     width: auto;
   }
-  /* Collapsible 34x34px Search Button on Mobile (<= 640px) */
+  /* Collapsible 44x44px Search Button on Mobile (<= 640px) */
   #map-search-box:not(:focus-within):not(.is-expanded) {
-    width: 34px;
-    height: 34px;
+    width: 44px;
+    height: 44px;
   }
   #map-search-box:not(:focus-within):not(.is-expanded) .search-input-wrap {
-    width: 34px;
-    height: 34px;
+    width: 44px;
+    height: 44px;
     padding: 0;
     justify-content: center;
     cursor: pointer;
@@ -2765,25 +2769,78 @@ html[lang="en"] .genealogy-list li {
   .scale-label {
     font-size: 9.5px;
   }
-  /* Keep thumb-friendly ‹ / › step buttons on mobile while hiding numeric input */
+  /* Keep thumb-friendly ‹ / › step buttons on mobile while enabling on-demand exact year jump */
   .year-stepper {
+    position: relative;
     padding: 2px;
-    gap: 2px;
-    border-radius: 7px;
+    gap: 3px;
+    border-radius: 8px;
   }
-  .year-stepper input,
-  .year-stepper .unit-label {
+  .year-stepper:not(.is-mobile-editing) input,
+  .year-stepper:not(.is-mobile-editing) .unit-label {
     display: none;
   }
+  .year-stepper.is-mobile-editing {
+    position: relative;
+    z-index: 20;
+  }
+  .year-stepper.is-mobile-editing input {
+    display: inline-block;
+    width: 66px;
+    height: 36px;
+    font-size: 14px;
+    text-align: center;
+    background: #faf6ed;
+    border: 1px solid rgba(181, 69, 47, 0.42);
+    border-radius: 6px;
+    padding: 0 4px;
+  }
+  .year-stepper.is-mobile-editing .unit-label {
+    display: inline;
+    font-size: 12px;
+    margin-right: 2px;
+  }
+  .year-stepper.is-mobile-editing .step-nav-btn {
+    display: none;
+  }
+  .year-mobile-go-btn {
+    display: none;
+    height: 36px;
+    padding: 0 10px;
+    border: none;
+    border-radius: 6px;
+    background: var(--vermilion);
+    color: #fffaf2;
+    font-family: var(--sans-stack);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .year-stepper.is-mobile-editing .year-mobile-go-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
   .step-nav-btn {
-    width: 28px;
-    height: 30px;
-    font-size: 16px;
+    width: 40px;
+    height: 42px;
+    font-size: 18px;
+  }
+  .round-btn {
+    width: 42px;
+    height: 42px;
   }
   #scrubber-Bubble {
     font-size: 11px;
-    padding: 2px 7px;
+    padding: 2px 8px;
     max-width: 100%;
+    pointer-events: auto;
+    cursor: pointer;
+  }
+  #scrubber-dock.is-challenge-locked #scrubber-Bubble {
+    pointer-events: none;
+    cursor: not-allowed;
   }
   #tick-present {
     left: auto !important;
