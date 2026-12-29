@@ -1,0 +1,41 @@
+{
+    "builtAt":  "2026-12-29T03:41:32Z",
+    "bloodVersion":  "blood 0.0.23 (#5451f8f8, store vintage #ce5d0f30)",
+    "target":  "wasm32-unknown-unknown",
+    "emit":  "cdylib",
+    "wasm":  "atlas_full.wasm",
+    "bytes":  87752,
+    "sha256":  "028cf063ae8514550c80542abe095d7063686b8b78a8def6675084e7b4e6cd43",
+    "apiVersion":  2,
+    "exports":  [
+                    "memory",
+                    "__wasm_call_ctors",
+                    "blood_alloc",
+                    "blood_free",
+                    "__blood_last_trap_ptr",
+                    "geo_api_version",
+                    "geo_decode_ring",
+                    "geo_great_circle_km",
+                    "geo_layout_labels_batch",
+                    "geo_nearest_points_batch",
+                    "geo_point_in_polygon",
+                    "geo_point_in_ring",
+                    "geo_project",
+                    "geo_project_points_batch",
+                    "geo_project_ring_from_pool",
+                    "geo_unproject",
+                    "pool_get_ring_info",
+                    "pool_hit_test_batch",
+                    "pool_hit_test_shapes",
+                    "pool_init",
+                    "pool_load_raw_ring",
+                    "pool_load_vlq_ring",
+                    "pool_point_in_shape",
+                    "pool_register_shapes",
+                    "pool_reset",
+                    "pool_stats"
+                ],
+    "imports":  [
+
+                ]
+}

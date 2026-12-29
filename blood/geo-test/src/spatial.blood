@@ -1,0 +1,678 @@
+namespace jiangshan_full.spatial
+
+// Resident ring pool + shape index. State lives in a writable static CStr slot:
+// bytes 0..8 magic, bytes 8..16 std.hot box handle for PoolState. All numeric
+// work stays in WASM; JS only supplies inputs and reads outputs.
+
+const STATE: std.ffi.CStr = c"F2FULLPOOLSTATE_0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+const MAGIC: u64 = 13876177375605318
+
+pub struct PoolState {
+    max_rings: u64,
+    max_points: u64,
+    points: Vec<f64>,
+    ring_pt_offset: Vec<u32>,
+    ring_pt_count: Vec<u32>,
+    ring_min_lng: Vec<f64>,
+    ring_min_lat: Vec<f64>,
+    ring_max_lng: Vec<f64>,
+    ring_max_lat: Vec<f64>,
+    ring_area2: Vec<f64>,
+    shape_ring_ids: Vec<u32>,
+    poly_ring_offsets: Vec<u32>,
+    shape_poly_offsets: Vec<u32>,
+    shape_min_lng: Vec<f64>,
+    shape_min_lat: Vec<f64>,
+    shape_max_lng: Vec<f64>,
+    shape_max_lat: Vec<f64>,
+    rings_loaded: u32,
+    points_loaded: u32,
+    shapes_loaded: u32,
+}
+
+fn slot_addr() -> u64 needs { std.Unsafe } { STATE.as_ptr() }
+
+fn read_slot(off: u64) -> u64 needs { std.Unsafe } {
+    std.ffi.Ptr.read(std.ffi.Ptr.from_raw<u64>(slot_addr() + off))
+}
+
+fn write_slot(off: u64, v: u64) needs { std.Unsafe } {
+    std.ffi.MutPtr.write(std.ffi.MutPtr.from_raw<u64>(slot_addr() + off), v)
+}
+
+fn pool_handle() -> u64 needs { std.Unsafe } {
+    if read_slot(0) != MAGIC { 0 } else { read_slot(8) }
+}
+
+// ---- VLQ helpers (same alphabet/zigzag/overflow guard as geo.blood) --------
+
+priv fn vlq_value(code: u8) -> i64 {
+    if code >= 'A' && code <= 'Z' {
+        (code - 'A').to_i64()
+    } else if code >= 'a' && code <= 'z' {
+        (code - 'a').to_i64() + 26
+    } else if code >= '0' && code <= '9' {
+        (code - '0').to_i64() + 52
+    } else if code == '+' {
+        62
+    } else if code == '-' {
+        63
+    } else {
+        -1
+    }
+}
+
+priv fn read_varint(enc: [u8], mut i: u64) -> i64 {
+    let v: i64 = 0
+    let sh: i64 = 0
+    loop {
+        if i >= enc.len() { return -1 }
+        let b = vlq_value(enc[i])
+        i += 1
+        if b < 0 { return -1 }
+        if sh >= 35 { return -1 }
+        v |= (b & 31) << sh
+        sh += 5
+        if b < 32 { break v }
+    }
+}
+
+priv fn zigzag(v: i64) -> i64 {
+    if (v & 1) != 0 {
+        -((v >> 1) + 1)
+    } else {
+        v >> 1
+    }
+}
+
+// ---- ring metadata ---------------------------------------------------------
+
+priv fn compute_ring_meta(s: PoolState, rid: u64) -> (f64, f64, f64, f64, f64) {
+    let off = s.ring_pt_offset[rid].to_u64()
+    let count = s.ring_pt_count[rid].to_u64()
+    let base = off * 2
+    let min_lng = s.points[base]
+    let min_lat = s.points[base + 1]
+    let max_lng = min_lng
+    let max_lat = min_lat
+    let k: u64 = 1
+    while k < count {
+        let px = s.points[base + k * 2]
+        let py = s.points[base + k * 2 + 1]
+        if px < min_lng { min_lng = px }
+        if px > max_lng { max_lng = px }
+        if py < min_lat { min_lat = py }
+        if py > max_lat { max_lat = py }
+        k += 1
+    }
+    let area2: f64 = 0.0
+    let j = count - 1
+    let i: u64 = 0
+    while i < count {
+        let xi = s.points[base + i * 2]
+        let yi = s.points[base + i * 2 + 1]
+        let xj = s.points[base + j * 2]
+        let yj = s.points[base + j * 2 + 1]
+        area2 += xj * yi - xi * yj
+        j = i
+        i += 1
+    }
+    (min_lng, min_lat, max_lng, max_lat, area2)
+}
+
+// ---- pool lifecycle --------------------------------------------------------
+
+pub fn pool_init(max_rings: u32, max_points: u32) -> i32 needs { std.Unsafe } {
+    if max_rings == 0 || max_points == 0 { return -1 }
+    if read_slot(0) == MAGIC {
+        let old = read_slot(8)
+        if old != 0 {
+            std.hot.box_drop<PoolState>(old)
+            write_slot(8, 0)
+        }
+    } else {
+        write_slot(0, MAGIC)
+        write_slot(8, 0)
+    }
+    let mr = max_rings.to_u64()
+    let mp = max_points.to_u64()
+    let st = PoolState {
+        max_rings: mr,
+        max_points: mp,
+        points: std.Vec.with_capacity<f64>(mp * 2),
+        ring_pt_offset: std.Vec.filled<u32>(mr, 0u32),
+        ring_pt_count: std.Vec.filled<u32>(mr, 0u32),
+        ring_min_lng: std.Vec.filled<f64>(mr, 0.0),
+        ring_min_lat: std.Vec.filled<f64>(mr, 0.0),
+        ring_max_lng: std.Vec.filled<f64>(mr, 0.0),
+        ring_max_lat: std.Vec.filled<f64>(mr, 0.0),
+        ring_area2: std.Vec.filled<f64>(mr, 0.0),
+        shape_ring_ids: std.Vec.new<u32>(),
+        poly_ring_offsets: std.Vec.filled<u32>(1, 0u32),
+        shape_poly_offsets: std.Vec.filled<u32>(1, 0u32),
+        shape_min_lng: std.Vec.new<f64>(),
+        shape_min_lat: std.Vec.new<f64>(),
+        shape_max_lng: std.Vec.new<f64>(),
+        shape_max_lat: std.Vec.new<f64>(),
+        rings_loaded: 0u32,
+        points_loaded: 0u32,
+        shapes_loaded: 0u32,
+    }
+    let h = std.hot.box_new(st)
+    if h == 0 { return -1 }
+    write_slot(8, h)
+    0
+}
+
+pub fn pool_reset() -> i32 needs { std.Unsafe } {
+    if read_slot(0) == MAGIC {
+        let old = read_slot(8)
+        if old != 0 {
+            std.hot.box_drop<PoolState>(old)
+            write_slot(8, 0)
+        }
+    }
+    0
+}
+
+// ---- ring loading ----------------------------------------------------------
+
+fn load_vlq_impl(mut s: PoolState, ring_id: u32, enc: [u8]) -> i32 {
+    let rid = ring_id.to_u64()
+    if rid >= s.max_rings { return -1 }
+    if s.ring_pt_count[rid] != 0 { return -3 }
+    if enc.len() == 0 { return -1 }
+    let old_len = s.points.len()
+    let old_pts = old_len / 2
+    let n = enc.len()
+    let i: u64 = 0
+    let x: i64 = 0
+    let y: i64 = 0
+    let count: u64 = 0
+    while i < n {
+        let vx = read_varint(enc, mut i)
+        if vx < 0 {
+            s.points.truncate(old_len)
+            return -1
+        }
+        let vy = read_varint(enc, mut i)
+        if vy < 0 {
+            s.points.truncate(old_len)
+            return -1
+        }
+        x += zigzag(vx)
+        y += zigzag(vy)
+        if old_pts + count + 1 > s.max_points {
+            s.points.truncate(old_len)
+            return -1
+        }
+        s.points.push(x.to_f64() / 100.0)
+        s.points.push(y.to_f64() / 100.0)
+        count += 1
+    }
+    if count < 3 {
+        s.points.truncate(old_len)
+        return -1
+    }
+    s.ring_pt_offset[rid] = old_pts.to_u32()
+    s.ring_pt_count[rid] = count.to_u32()
+    let (min_lng, min_lat, max_lng, max_lat, area2) = compute_ring_meta(s, rid)
+    s.ring_min_lng[rid] = min_lng
+    s.ring_min_lat[rid] = min_lat
+    s.ring_max_lng[rid] = max_lng
+    s.ring_max_lat[rid] = max_lat
+    s.ring_area2[rid] = area2
+    s.rings_loaded += 1
+    s.points_loaded += count.to_u32()
+    count.to_i32()
+}
+
+pub fn pool_load_vlq_ring(ring_id: u32, enc: [u8]) -> i32 needs { std.Unsafe } {
+    let h = pool_handle()
+    if h == 0 { return -1 }
+    let s = std.hot.box_take<PoolState>(h)
+    let r = load_vlq_impl(mut s, ring_id, enc)
+    std.hot.box_put<PoolState>(h, move s)
+    r
+}
+
+fn load_raw_impl(mut s: PoolState, ring_id: u32, pts: [f64]) -> i32 {
+    let rid = ring_id.to_u64()
+    if rid >= s.max_rings { return -1 }
+    if s.ring_pt_count[rid] != 0 { return -3 }
+    if pts.len() % 2 != 0 { return -1 }
+    let count = pts.len() / 2
+    if count < 3 { return -1 }
+    let old_len = s.points.len()
+    let old_pts = old_len / 2
+    if old_pts + count > s.max_points { return -1 }
+    for i in 0..pts.len() { s.points.push(pts[i]) }
+    s.ring_pt_offset[rid] = old_pts.to_u32()
+    s.ring_pt_count[rid] = count.to_u32()
+    let (min_lng, min_lat, max_lng, max_lat, area2) = compute_ring_meta(s, rid)
+    s.ring_min_lng[rid] = min_lng
+    s.ring_min_lat[rid] = min_lat
+    s.ring_max_lng[rid] = max_lng
+    s.ring_max_lat[rid] = max_lat
+    s.ring_area2[rid] = area2
+    s.rings_loaded += 1
+    s.points_loaded += count.to_u32()
+    count.to_i32()
+}
+
+pub fn pool_load_raw_ring(ring_id: u32, pts: [f64]) -> i32 needs { std.Unsafe } {
+    let h = pool_handle()
+    if h == 0 { return -1 }
+    let s = std.hot.box_take<PoolState>(h)
+    let r = load_raw_impl(mut s, ring_id, pts)
+    std.hot.box_put<PoolState>(h, move s)
+    r
+}
+
+pub fn pool_get_ring_info(ring_id: u32, mut out_meta: [f64]) -> i32 needs { std.Unsafe } {
+    if out_meta.len() < 7 { return -1 }
+    let h = pool_handle()
+    if h == 0 { return -1 }
+    let s = std.hot.box_take<PoolState>(h)
+    let rid = ring_id.to_u64()
+    let r = if rid >= s.max_rings || s.ring_pt_count[rid] == 0 {
+        -1
+    } else {
+        out_meta[0] = s.ring_pt_offset[rid].to_f64()
+        out_meta[1] = s.ring_pt_count[rid].to_f64()
+        out_meta[2] = s.ring_min_lng[rid]
+        out_meta[3] = s.ring_min_lat[rid]
+        out_meta[4] = s.ring_max_lng[rid]
+        out_meta[5] = s.ring_max_lat[rid]
+        out_meta[6] = s.ring_area2[rid]
+        0
+    }
+    std.hot.box_put<PoolState>(h, move s)
+    r
+}
+
+// ---- shape registration and point-in-shape ---------------------------------
+
+fn register_shapes_impl(mut s: PoolState, in_ring_ids: [u32], in_poly_offsets: [u32], in_shape_offsets: [u32]) -> i32 {
+    if in_shape_offsets.len() < 2 { return -1 }
+    if in_shape_offsets[0].to_u64() != 0 { return -1 }
+    let shape_count = in_shape_offsets.len() - 1
+    let poly_count = in_shape_offsets[shape_count].to_u64()
+    if in_poly_offsets.len() != poly_count + 1 { return -1 }
+    if in_poly_offsets[0].to_u64() != 0 { return -1 }
+    if in_poly_offsets[poly_count].to_u64() != in_ring_ids.len() { return -1 }
+    for p in 0..poly_count {
+        let a = in_poly_offsets[p].to_u64()
+        let b = in_poly_offsets[p + 1].to_u64()
+        if b < a || b > in_ring_ids.len() || b == a { return -1 }
+    }
+    for sh in 0..shape_count {
+        let a = in_shape_offsets[sh].to_u64()
+        let b = in_shape_offsets[sh + 1].to_u64()
+        if b < a || b > poly_count || b == a { return -1 }
+    }
+    for ri in 0..in_ring_ids.len() {
+        let rid = in_ring_ids[ri].to_u64()
+        if rid >= s.max_rings || s.ring_pt_count[rid] == 0 { return -1 }
+    }
+
+    let base_ring_count = s.shape_ring_ids.len()
+    let base_poly_count = s.shape_poly_offsets[s.shapes_loaded.to_u64()].to_u64()
+
+    for sh in 0..shape_count {
+        let p_start = in_shape_offsets[sh].to_u64()
+        let p_end = in_shape_offsets[sh + 1].to_u64()
+        let first = true
+        let min_lng: f64 = 0.0
+        let min_lat: f64 = 0.0
+        let max_lng: f64 = 0.0
+        let max_lat: f64 = 0.0
+        for p in p_start..p_end {
+            let r_start = in_poly_offsets[p].to_u64()
+            let r_end = in_poly_offsets[p + 1].to_u64()
+            for r in r_start..r_end {
+                let rid = in_ring_ids[r].to_u64()
+                let rminx = s.ring_min_lng[rid]
+                let rminy = s.ring_min_lat[rid]
+                let rmaxx = s.ring_max_lng[rid]
+                let rmaxy = s.ring_max_lat[rid]
+                if first {
+                    min_lng = rminx
+                    min_lat = rminy
+                    max_lng = rmaxx
+                    max_lat = rmaxy
+                    first = false
+                } else {
+                    if rminx < min_lng { min_lng = rminx }
+                    if rminy < min_lat { min_lat = rminy }
+                    if rmaxx > max_lng { max_lng = rmaxx }
+                    if rmaxy > max_lat { max_lat = rmaxy }
+                }
+            }
+        }
+        s.shape_min_lng.push(min_lng)
+        s.shape_min_lat.push(min_lat)
+        s.shape_max_lng.push(max_lng)
+        s.shape_max_lat.push(max_lat)
+    }
+
+    for i in 0..in_ring_ids.len() { s.shape_ring_ids.push(in_ring_ids[i]) }
+    for j in 1..in_poly_offsets.len() {
+        let v = base_ring_count + in_poly_offsets[j].to_u64()
+        s.poly_ring_offsets.push(v.to_u32())
+    }
+    for j in 1..in_shape_offsets.len() {
+        let v = base_poly_count + in_shape_offsets[j].to_u64()
+        s.shape_poly_offsets.push(v.to_u32())
+    }
+    s.shapes_loaded += shape_count.to_u32()
+    shape_count.to_i32()
+}
+
+pub fn pool_register_shapes(ring_ids: [u32], poly_ring_offsets: [u32], shape_poly_offsets: [u32]) -> i32 needs { std.Unsafe } {
+    let h = pool_handle()
+    if h == 0 { return -1 }
+    let s = std.hot.box_take<PoolState>(h)
+    let r = register_shapes_impl(mut s, ring_ids, poly_ring_offsets, shape_poly_offsets)
+    std.hot.box_put<PoolState>(h, move s)
+    r
+}
+
+priv fn ring_contains_pool(s: PoolState, rid: u64, lng: f64, lat: f64) -> bool {
+    let count = s.ring_pt_count[rid].to_u64()
+    if count < 3 { return false }
+    let base = s.ring_pt_offset[rid].to_u64() * 2
+    let inside = false
+    let j = count - 1
+    let i: u64 = 0
+    while i < count {
+        let xi = s.points[base + i * 2]
+        let yi = s.points[base + i * 2 + 1]
+        let xj = s.points[base + j * 2]
+        let yj = s.points[base + j * 2 + 1]
+        if ((yi > lat) != (yj > lat)) && lng < ((xj - xi) * (lat - yi)) / (yj - yi + 1e-12) + xi {
+            inside = !inside
+        }
+        j = i
+        i += 1
+    }
+    inside
+}
+
+priv fn point_in_shape_impl(s: PoolState, shape_id: u32, lng: f64, lat: f64) -> i32 {
+    let sid = shape_id.to_u64()
+    if sid >= s.shapes_loaded.to_u64() { return -1 }
+    if lng < s.shape_min_lng[sid] || lng > s.shape_max_lng[sid] ||
+       lat < s.shape_min_lat[sid] || lat > s.shape_max_lat[sid] {
+        return 0
+    }
+    let p_start = s.shape_poly_offsets[sid].to_u64()
+    let p_end = s.shape_poly_offsets[sid + 1].to_u64()
+    for p in p_start..p_end {
+        let r_start = s.poly_ring_offsets[p].to_u64()
+        let r_end = s.poly_ring_offsets[p + 1].to_u64()
+        if r_start >= r_end { continue }
+        let outer = s.shape_ring_ids[r_start].to_u64()
+        if !ring_contains_pool(s, outer, lng, lat) { continue }
+        let hole = false
+        for k in r_start + 1..r_end {
+            let hr = s.shape_ring_ids[k].to_u64()
+            if ring_contains_pool(s, hr, lng, lat) {
+                hole = true
+                break
+            }
+        }
+        if !hole { return 1 }
+    }
+    0
+}
+
+pub fn pool_point_in_shape(shape_id: u32, lng: f64, lat: f64) -> i32 needs { std.Unsafe } {
+    let h = pool_handle()
+    if h == 0 { return -1 }
+    let s = std.hot.box_take<PoolState>(h)
+    let r = point_in_shape_impl(s, shape_id, lng, lat)
+    std.hot.box_put<PoolState>(h, move s)
+    r
+}
+
+pub fn pool_hit_test_shapes(shape_ids: [u32], lng: f64, lat: f64, mut out_hits: [u32]) -> i32 needs { std.Unsafe } {
+    let h = pool_handle()
+    if h == 0 { return -1 }
+    let s = std.hot.box_take<PoolState>(h)
+    let r = hit_test_shapes_impl(s, shape_ids, lng, lat, mut out_hits)
+    std.hot.box_put<PoolState>(h, move s)
+    r
+}
+
+priv fn hit_test_shapes_impl(s: PoolState, shape_ids: [u32], lng: f64, lat: f64, mut out_hits: [u32]) -> i32 {
+    for i in 0..shape_ids.len() {
+        if shape_ids[i].to_u64() >= s.shapes_loaded.to_u64() { return -1 }
+    }
+    let hits: u64 = 0
+    for i in 0..shape_ids.len() {
+        let sid = shape_ids[i]
+        if point_in_shape_impl(s, sid, lng, lat) == 1 {
+            if hits < out_hits.len() { out_hits[hits] = sid }
+            hits += 1
+        }
+    }
+    hits.to_i32()
+}
+
+pub fn pool_hit_test_batch(shape_ids: [u32], query_pts: [f64], mut out_counts: [u32], mut out_first_hit: [i32]) -> i32 needs { std.Unsafe } {
+    if query_pts.len() % 2 != 0 { return -1 }
+    let q = query_pts.len() / 2
+    if out_counts.len() < q || out_first_hit.len() < q { return -2 }
+    let h = pool_handle()
+    if h == 0 { return -1 }
+    let s = std.hot.box_take<PoolState>(h)
+    let r = hit_test_batch_impl(s, shape_ids, query_pts, mut out_counts, mut out_first_hit, q)
+    std.hot.box_put<PoolState>(h, move s)
+    r
+}
+
+priv fn hit_test_batch_impl(s: PoolState, shape_ids: [u32], query_pts: [f64], mut out_counts: [u32], mut out_first_hit: [i32], q: u64) -> i32 {
+    for i in 0..shape_ids.len() {
+        if shape_ids[i].to_u64() >= s.shapes_loaded.to_u64() { return -1 }
+    }
+    for qi in 0..q {
+        let lng = query_pts[qi * 2]
+        let lat = query_pts[qi * 2 + 1]
+        let count: u64 = 0
+        let first: i32 = -1
+        for si in 0..shape_ids.len() {
+            let sid = shape_ids[si]
+            if point_in_shape_impl(s, sid, lng, lat) == 1 {
+                count += 1
+                if first < 0 { first = sid.to_i32() }
+            }
+        }
+        out_counts[qi] = count.to_u32()
+        out_first_hit[qi] = first
+    }
+    q.to_i32()
+}
+
+// ---- stats / reset ---------------------------------------------------------
+
+priv fn heap_est(s: PoolState) -> u64 {
+    let b: u64 = 0
+    b += s.points.cap() * 8
+    b += s.ring_pt_offset.cap() * 4
+    b += s.ring_pt_count.cap() * 4
+    b += s.ring_min_lng.cap() * 8
+    b += s.ring_min_lat.cap() * 8
+    b += s.ring_max_lng.cap() * 8
+    b += s.ring_max_lat.cap() * 8
+    b += s.ring_area2.cap() * 8
+    b += s.shape_ring_ids.cap() * 4
+    b += s.poly_ring_offsets.cap() * 4
+    b += s.shape_poly_offsets.cap() * 4
+    b += s.shape_min_lng.cap() * 8
+    b += s.shape_min_lat.cap() * 8
+    b += s.shape_max_lng.cap() * 8
+    b += s.shape_max_lat.cap() * 8
+    b
+}
+
+pub fn pool_stats(mut out_stats: [u32]) -> i32 needs { std.Unsafe } {
+    if out_stats.len() < 4 { return -1 }
+    let h = pool_handle()
+    if h == 0 {
+        out_stats[0] = 0u32
+        out_stats[1] = 0u32
+        out_stats[2] = 0u32
+        out_stats[3] = 0u32
+        return 0
+    }
+    let s = std.hot.box_take<PoolState>(h)
+    out_stats[0] = s.rings_loaded
+    out_stats[1] = s.points_loaded
+    out_stats[2] = s.shapes_loaded
+    out_stats[3] = heap_est(s).to_u32()
+    std.hot.box_put<PoolState>(h, move s)
+    0
+}
+
+// ---- projection from pool --------------------------------------------------
+
+priv fn oriented_lng(s: PoolState, rid: u64, n: u64, reverse: bool, k: u64) -> f64 {
+    let raw = if reverse { n - 1 - k } else { k }
+    let idx = (s.ring_pt_offset[rid].to_u64() + raw) * 2
+    s.points[idx]
+}
+
+priv fn oriented_lat(s: PoolState, rid: u64, n: u64, reverse: bool, k: u64) -> f64 {
+    let raw = if reverse { n - 1 - k } else { k }
+    let idx = (s.ring_pt_offset[rid].to_u64() + raw) * 2 + 1
+    s.points[idx]
+}
+
+fn project_ring_impl(s: PoolState, ring_id: u32, orient_hole: i32, smooth: i32, mut out_buf: [f64]) -> i32 {
+    let rid = ring_id.to_u64()
+    if rid >= s.max_rings || s.ring_pt_count[rid] == 0 { return -1 }
+    let n = s.ring_pt_count[rid].to_u64()
+    if n < 3 { return -3 }
+    let area2 = s.ring_area2[rid]
+    let reverse = false
+    if orient_hole == 1 {
+        if area2 != 0.0 && !(area2 > 0.0) { reverse = true }
+    } else if orient_hole == 2 {
+        if area2 != 0.0 && !(area2 < 0.0) { reverse = true }
+    } else if orient_hole != 0 {
+        return -1
+    }
+
+    if smooth == 0 {
+        if out_buf.len() < n * 2 { return -2 }
+        for k in 0..n {
+            let (x, y) = jiangshan_full.geo.project_xy(oriented_lng(s, rid, n, reverse, k), oriented_lat(s, rid, n, reverse, k))
+            out_buf[k * 2] = x
+            out_buf[k * 2 + 1] = y
+        }
+        return n.to_i32()
+    }
+    if smooth != 1 { return -1 }
+
+    let n_eff = n
+    if n > 3 {
+        let f_lng = oriented_lng(s, rid, n, reverse, 0)
+        let f_lat = oriented_lat(s, rid, n, reverse, 0)
+        let l_lng = oriented_lng(s, rid, n, reverse, n - 1)
+        let l_lat = oriented_lat(s, rid, n, reverse, n - 1)
+        if std.f64.abs(f_lng - l_lng) < 1e-6 && std.f64.abs(f_lat - l_lat) < 1e-6 {
+            n_eff = n - 1
+        }
+    }
+    if n_eff < 3 { return -3 }
+    if out_buf.len() < n_eff * 7 { return -2 }
+
+    let (p0x0, p0y0) = jiangshan_full.geo.project_xy(oriented_lng(s, rid, n, reverse, 0), oriented_lat(s, rid, n, reverse, 0))
+    let first_x = p0x0
+    let first_y = p0y0
+    let p0x = p0x0
+    let p0y = p0y0
+    for k in 0..n_eff {
+        let next = if k + 1 < n_eff { k + 1 } else { 0 }
+        let p1x = first_x
+        let p1y = first_y
+        if k + 1 < n_eff {
+            let (nx, ny) = jiangshan_full.geo.project_xy(oriented_lng(s, rid, n, reverse, next), oriented_lat(s, rid, n, reverse, next))
+            p1x = nx
+            p1y = ny
+        }
+        let dx = p1x - p0x
+        let dy = p1y - p0y
+        let len = std.f64.hypot(dx, dy)
+        let sx = p0x
+        let sy = p0y
+        let ex = p1x
+        let ey = p1y
+        let curved: f64 = 0.0
+        if len >= 1.6 {
+            let t = std.f64.min(0.28, 4.2 / len)
+            sx = p0x + dx * t
+            sy = p0y + dy * t
+            ex = p1x - dx * t
+            ey = p1y - dy * t
+            curved = 1.0
+        }
+        let base = k * 7
+        out_buf[base] = sx
+        out_buf[base + 1] = sy
+        out_buf[base + 2] = ex
+        out_buf[base + 3] = ey
+        out_buf[base + 4] = p0x
+        out_buf[base + 5] = p0y
+        out_buf[base + 6] = curved
+        p0x = p1x
+        p0y = p1y
+    }
+    n_eff.to_i32()
+}
+
+pub fn project_ring_from_pool(ring_id: u32, orient_hole: i32, smooth: i32, mut out_buf: [f64]) -> i32 needs { std.Unsafe } {
+    let h = pool_handle()
+    if h == 0 { return -1 }
+    let s = std.hot.box_take<PoolState>(h)
+    let r = project_ring_impl(s, ring_id, orient_hole, smooth, mut out_buf)
+    std.hot.box_put<PoolState>(h, move s)
+    r
+}
+
+// ---- nearest points --------------------------------------------------------
+
+pub fn nearest_points_batch(target_lng: f64, target_lat: f64, pts: [f64], k: u32, mut out_idx: [u32], mut out_km: [f64]) -> i32 {
+    if pts.len() % 2 != 0 { return -1 }
+    let n = pts.len() / 2
+    let kk = if k.to_u64() < n { k.to_u64() } else { n }
+    if out_idx.len() < kk || out_km.len() < kk { return -2 }
+    if kk == 0 { return 0 }
+    for j in 0..kk {
+        out_idx[j] = 4294967295u32
+        out_km[j] = 1.0e300
+    }
+    for i in 0..n {
+        let d = jiangshan_full.geo.great_circle_km(target_lng, target_lat, pts[i * 2], pts[i * 2 + 1])
+        let pos = kk
+        while pos > 0 {
+            let prev = pos - 1
+            let pidx = out_idx[prev].to_u64()
+            if d < out_km[prev] || (d == out_km[prev] && i < pidx) {
+                if pos < kk {
+                    out_idx[pos] = out_idx[prev]
+                    out_km[pos] = out_km[prev]
+                }
+                pos = prev
+            } else {
+                break
+            }
+        }
+        if pos < kk {
+            out_idx[pos] = i.to_u32()
+            out_km[pos] = d
+        }
+    }
+    kk.to_i32()
+}

@@ -1,0 +1,9 @@
+Package {
+    name: "fullgeotest"
+    version: "0.1.0"
+    entry: "fullgeotest.main"
+    ffi: Ffi {
+        symbols: ["*"]
+        common: Link { ld_flags: ["--export-memory"] }
+    }
+}

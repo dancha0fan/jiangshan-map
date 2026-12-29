@@ -1,0 +1,53 @@
+namespace jiangshan_full.layout
+
+/// Greedy label collision layout. boxes = interleaved [x0,y0,x1,y1] per label;
+/// priorities = i32 per label. Labels are placed in priority descending order,
+/// ties by original index ascending. AABB overlap is strict positive area, so
+/// boxes that only touch edges do not collide. Writes 1 (visible) or 0 (hidden)
+/// per original label index into out_visible[0..n]. Returns n, -1 invalid input,
+/// or -2 when out_visible is smaller than n.
+pub fn layout_labels_batch(boxes: [f64], priorities: [i32], mut out_visible: [u8]) -> i32 {
+    if boxes.len() % 4 != 0 { return -1 }
+    let n = boxes.len() / 4
+    if priorities.len() != n { return -1 }
+    if out_visible.len() < n { return -2 }
+    if n == 0 { return 0 }
+
+    let order = std.Vec.with_capacity<u64>(n)
+    for i in 0..n {
+        let pi = priorities[i].to_i64()
+        let pu: u64 = (pi + 2147483648).to_u64()
+        let desc = 4294967295u64 - pu
+        order.push((desc << 32) | i)
+    }
+    std.Vec.sort_u64(mut order)
+
+    for i in 0..n { out_visible[i] = 0u8 }
+
+    let visible = std.Vec.with_capacity<u32>(n)
+    for oi in 0..n {
+        let idx = (order[oi] & 4294967295u64).to_u32()
+        let u = idx.to_u64()
+        let x0 = boxes[u * 4]
+        let y0 = boxes[u * 4 + 1]
+        let x1 = boxes[u * 4 + 2]
+        let y1 = boxes[u * 4 + 3]
+        let blocked = false
+        for vi in 0..visible.len() {
+            let j = visible[vi].to_u64()
+            let vx0 = boxes[j * 4]
+            let vy0 = boxes[j * 4 + 1]
+            let vx1 = boxes[j * 4 + 2]
+            let vy1 = boxes[j * 4 + 3]
+            if x0 < vx1 && x1 > vx0 && y0 < vy1 && y1 > vy0 {
+                blocked = true
+                break
+            }
+        }
+        if !blocked {
+            out_visible[u] = 1u8
+            visible.push(idx)
+        }
+    }
+    n.to_i32()
+}
