@@ -79,7 +79,8 @@
 
   if (typeof document !== 'undefined' && document.currentScript && document.currentScript.src) {
     try {
-      defaultWasmUrl = new URL('./blood/build/atlas_full.wasm', document.currentScript.src).href;
+      var bridgeUrl = new URL(document.currentScript.src);
+      defaultWasmUrl = new URL('./blood/build/atlas_full.wasm' + bridgeUrl.search, bridgeUrl).href;
     } catch (_) {
       defaultWasmUrl = null;
     }

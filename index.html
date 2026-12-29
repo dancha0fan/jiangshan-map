@@ -307,14 +307,17 @@
       var isFullEntry = /\/full(?:\/(?:index\.html)?)?$/i.test(path);
       var rootBase = isFullEntry ? '../' : './';
       window.__ATLAS_ROOT_BASE__ = rootBase;
-      window.__ATLAS_JS_BASE__ = rootBase + 'js/';
       var fav = document.getElementById('lnk-favicon');
       if (fav) fav.href = rootBase + 'assets/favicon.svg';
       var apple = document.getElementById('lnk-apple-touch-icon');
       if (apple) apple.href = rootBase + 'assets/favicon.svg';
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;600;700&family=Noto+Sans+SC:wght@400;500&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&text=%20%26%27CDEFHJKMNPQRSTWYabcdefghilmnoprstuvxy%E4%B8%89%E4%B8%9C%E4%B8%AD%E4%BA%94%E4%BA%BA%E4%BB%A3%E5%85%83%E5%85%AD%E5%85%B1%E5%8C%97%E5%8D%81%E5%8D%8E%E5%8D%97%E5%92%8C%E5%94%90%E5%9B%BD%E5%AE%8B%E5%B1%B1%E5%BA%8F%E6%88%98%E6%97%B6%E6%98%8E%E6%99%8B%E6%9C%9D%E6%B0%91%E6%B1%89%E6%B1%9F%E6%B8%85%E7%A7%A6%E8%A5%BF%E9%9A%8B&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css?v=20261229a" />
 </head>
 <body>
   <div id="atlas-shell">
@@ -708,44 +711,11 @@
       </section>
     </nav>
 
-  <script src="wasm-bridge.js"></script>
-  <script>
-    /* Defer AtlasFullData auto-init so its dataBase follows this entry's location. */
-    window.__ATLAS_STORE_BOOT__ = true;
-    if (!window.AtlasFullData) window.AtlasFullData = { __pending: true };
-  </script>
-  <script src="data/store.js"></script>
-  <script>
-    (function () {
-      if (!window.__ATLAS_STORE_BOOT__ || !window.AtlasFullDataFactory) return;
-      if (window.AtlasFullData && !window.AtlasFullData.__pending) return;
-      var rootBase = window.__ATLAS_ROOT_BASE__ || './';
-      var jsBase = window.__ATLAS_JS_BASE__ || rootBase + 'js/';
-      var entryScriptUrl = new URL('data/store.js', location.href).href;
-      var doc = document;
-      var prevDesc = Object.getOwnPropertyDescriptor(doc, 'currentScript');
-      try {
-        Object.defineProperty(doc, 'currentScript', {
-          configurable: true,
-          get: function () { return { src: entryScriptUrl }; },
-        });
-      } catch (_) {}
-      var api;
-      try {
-        api = window.AtlasFullDataFactory.createBrowserAtlasFullData(window);
-      } finally {
-        try {
-          if (prevDesc) Object.defineProperty(doc, 'currentScript', prevDesc);
-          else delete doc.currentScript;
-        } catch (_) {}
-      }
-      api.init({ dataBase: jsBase });
-      window.AtlasFullData = api;
-    })();
-  </script>
-  <script src="ui/map-renderer.js"></script>
-  <script src="ui/panels.js"></script>
-  <script src="ui/routes-quiz.js"></script>
-  <script src="ui/app.js"></script>
+  <script src="wasm-bridge.js?v=20261229a"></script>
+  <script src="data/store.js?v=20261229a"></script>
+  <script src="ui/map-renderer.js?v=20261229a"></script>
+  <script src="ui/panels.js?v=20261229a"></script>
+  <script src="ui/routes-quiz.js?v=20261229a"></script>
+  <script src="ui/app.js?v=20261229a"></script>
 </body>
 </html>

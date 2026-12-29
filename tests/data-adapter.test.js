@@ -588,20 +588,22 @@ test('browser wrapper: single fetch initializes ATLAS_SNAPSHOTS, full/root dataB
   const info = fullApi.inspectAt(113.129, 29.357, 2026);
   assert.deepEqual(info.prefectures, ['岳阳']);
 
-  // 2) future root entry /index.html with /data/store.js and js/ dataBase.
+  // 2) versioned root entry /index.html with /data/store.js and js/ dataBase.
   const rootHarness = makeBrowserHarness({
     pageUrl: 'http://localhost/index.html',
-    scriptUrl: 'http://localhost/data/store.js'
+    scriptUrl: 'http://localhost/data/store.js?v=test'
   });
   await rootHarness.api.init({ dataBase: 'js/', wasm: hasWasm ? W : null });
   assert.equal(rootHarness.requests.fetches.length, 1);
-  assert.match(rootHarness.requests.fetches[0], /\/js\/atlas_snapshots\.js$/);
-  assert.equal(rootHarness.requests.scripts.filter((s) => /\/atlas_snapshots\.js$/.test(s)).length, 0);
+  assert.match(rootHarness.requests.fetches[0], /\/js\/atlas_snapshots\.js\?v=test$/);
+  assert.equal(rootHarness.requests.scripts.filter((s) => /\/atlas_snapshots\.js(?:\?|$)/.test(s)).length, 0);
+  assert.equal(rootHarness.requests.scripts.length, 9);
+  for (const src of rootHarness.requests.scripts) assert.equal(new URL(src).search, '?v=test');
   assert.equal(rootHarness.api.source.dataBase, 'http://localhost/js/');
   assert.equal(rootHarness.win.ATLAS_FULL_SNAPSHOTS_LOADED, true);
   assert.equal(rootHarness.api.getSnapshot(741).prefectures.length, 115);
 
-  // 2b) future root entry with no dataBase option auto-resolves js/ -> /js/.
+  // 2b) unversioned root entry with no dataBase option auto-resolves js/ -> /js/.
   const rootDefaultHarness = makeBrowserHarness({
     pageUrl: 'http://localhost/index.html',
     scriptUrl: 'http://localhost/data/store.js'

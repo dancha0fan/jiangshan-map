@@ -428,12 +428,24 @@ function main() {
   }
   const htmlVersions = Array.from(new Set(indexHtml.match(/\?v=[0-9a-zA-Z_.-]+/g) || []));
   const appVersions = Array.from(new Set(appCode.match(/\?v=[0-9a-zA-Z_.-]+/g) || []));
-  assert(
-    htmlVersions.length === 1 &&
-      appVersions.length === 1 &&
-      htmlVersions[0] === appVersions[0],
-    `Cache-busting ?v= query strings must be uniform across index.html (${htmlVersions}) and js/app.js (${appVersions})`
-  );
+  assert.strictEqual(appVersions.length, 1, 'Legacy js/app.js must use one cache version');
+  assert.strictEqual(htmlVersions.length, 1, 'Blood assets must share one cache version');
+  const version = htmlVersions[0];
+  assert.notStrictEqual(version, appVersions[0], 'Blood must use a new cache version');
+  const entryAssets = [
+    'css/style.css', 'wasm-bridge.js', 'data/store.js', 'ui/map-renderer.js',
+    'ui/panels.js', 'ui/routes-quiz.js', 'ui/app.js',
+  ];
+  const activeAssets = Array.from(
+    indexHtml.matchAll(/<(?:script\b[^>]*?\bsrc|link\b(?=[^>]*\brel=["']stylesheet["'])[^>]*?\bhref)=["']([^"']+)["']/gi),
+    match => match[1]
+  ).filter(url => !url.startsWith('https://fonts.googleapis.com/'));
+  assert.deepStrictEqual(activeAssets, entryAssets.map(file => file + version),
+    'Expected the versioned Blood stylesheet and scripts in load order');
+  for (const file of entryAssets) {
+    const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
+    if (file.endsWith('.js')) new vm.Script(source, { filename: file });
+  }
 
   // 8. Verify AI-Native API (window.atlasAPI: locate / resolvePlace / inspect), PLACE_GAZETTEER, llms.txt & skill
   for (const strayFile of [
@@ -894,7 +906,7 @@ function main() {
 
   // CUJ 9k: Python CLI (skills/jiangshan-atlas/scripts/jiangshan.py) Execution Smoke Test
   const cliOut = execFileSync(
-    'python3',
+    process.platform === 'win32' ? 'python' : 'python3',
     [skillPyPath, '--year', '1079, 1080, 1094, 1097', '--place', '湖州 → 黄州 → 惠州 → 儋州'],
     { encoding: 'utf8' }
   ).trim();
@@ -3490,3 +3502,9 @@ function main() {
 }
 
 main();
+for (const args of [
+  ['--test', 'tests/data-adapter.test.js', 'tests/cuj_full.test.js'],
+  ['blood/geo-test/run_full_geo_tests.js', 'blood/build/atlas_full.wasm'],
+]) {
+  execFileSync(process.execPath, args, { cwd: ROOT, stdio: 'inherit' });
+}

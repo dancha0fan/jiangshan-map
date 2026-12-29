@@ -225,7 +225,7 @@ test('CUJ 9j: 7 historical journeys full stops & bilingual completeness', () => 
 test('CUJ 9k: Python CLI smoke (skills/jiangshan-atlas/scripts/jiangshan.py)', () => {
   const script = path.join(ROOT, 'skills', 'jiangshan-atlas', 'scripts', 'jiangshan.py');
   if (!fs.existsSync(script)) return; // mirror tree may omit skills; baseline CLI already verified in F5 report
-  const r = spawnSync('python', [script, '--year', '1079, 1080, 1094, 1097', '--place', '湖州 → 黄州 → 惠州 → 儋州'], { encoding: 'utf8', timeout: 30000 });
+  const r = spawnSync(process.platform === 'win32' ? 'python' : 'python3', [script, '--year', '1079, 1080, 1094, 1097', '--place', '湖州 → 黄州 → 惠州 → 儋州'], { encoding: 'utf8', timeout: 30000 });
   assert.equal(r.status, 0, `CLI failed: ${r.stderr || r.stdout}`);
   assert.ok(r.stdout.length > 0);
 });

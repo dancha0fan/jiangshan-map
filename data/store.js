@@ -1061,6 +1061,7 @@
       var cs = win.document && win.document.currentScript;
       if (cs && cs.src) scriptUrl = cs.src;
     } catch (_) {}
+    var version = scriptUrl ? new URL(scriptUrl).search : '';
     var dataDir = scriptUrl ? new URL('./', scriptUrl).href : './';
     var jsDir = scriptUrl ? new URL(/\/full\/data\//.test(scriptUrl) ? '../../js/' : '../js/', scriptUrl).href : '../js/';
     var core = null;
@@ -1069,7 +1070,7 @@
     function loadScript(src) {
       return new Promise(function (resolve, reject) {
         var s = win.document.createElement('script');
-        s.src = src;
+        s.src = src + version;
         s.async = false;
         s.onload = function () { resolve(); };
         s.onerror = function () { reject(new Error('AtlasFullData: failed to load ' + src)); };
@@ -1174,7 +1175,7 @@
     function fetchRawSource(base) {
       var fetchFn = typeof win.fetch === 'function' ? win.fetch.bind(win) : (typeof fetch === 'function' ? fetch : null);
       if (!fetchFn) return Promise.resolve({ error: 'fetch unavailable for raw VLQ source' });
-      return Promise.resolve(fetchFn(base + 'atlas_snapshots.js')).then(function (resp) {
+      return Promise.resolve(fetchFn(base + 'atlas_snapshots.js' + version)).then(function (resp) {
         if (!resp || !resp.ok) throw new Error('HTTP ' + (resp && resp.status));
         return resp.text();
       }).then(function (text) {
