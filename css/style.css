@@ -2765,20 +2765,39 @@ html[lang="en"] .genealogy-list li {
   .scale-label {
     font-size: 9.5px;
   }
-  /* Keep thumb-friendly ‹ / › step buttons on mobile while hiding numeric input */
+  /* Keep thumb-friendly ‹ / › step buttons and a compact editable year field on mobile */
   .year-stepper {
+    flex-shrink: 0;
     padding: 2px;
     gap: 2px;
     border-radius: 7px;
   }
-  .year-stepper input,
+  .year-stepper input {
+    display: inline-block;
+    width: 46px;
+    min-width: 0;
+    padding: 2px 1px;
+    border: 1px solid var(--hairline);
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.72);
+    font-size: 11.5px;
+    line-height: 1.2;
+    text-align: center;
+    appearance: textfield;
+    -moz-appearance: textfield;
+  }
+  .year-stepper input::-webkit-outer-spin-button,
+  .year-stepper input::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
   .year-stepper .unit-label {
     display: none;
   }
   .step-nav-btn {
-    width: 28px;
+    width: 24px;
     height: 30px;
-    font-size: 16px;
+    font-size: 15px;
   }
   #scrubber-Bubble {
     font-size: 11px;
@@ -4174,4 +4193,64 @@ html[lang="en"] .genealogy-list li.person-ev-row {
   #viewport-frame.has-active-person #genealogy-card:not(.is-sheet-expanded) {
     max-height: min(50%, 360px);
   }
+}
+
+/* ===== FULL (JSB-1229-FULL) UI additions ===== */
+/* Local audio assets are absent: keep original control as an explicit silent/muted control (no synth/fetch). */
+.music-pill-group { display: inline-flex; }
+.music-btn[disabled] { opacity: 0.58; cursor: default; }
+
+.core-status-pill {
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: default;
+  pointer-events: auto;
+}
+.core-status-pill.is-loading { color: var(--muted, #7a6f60); }
+.core-status-pill.is-wasm { color: #2f6b4f; border-color: rgba(47, 107, 79, 0.35); }
+.core-status-pill.is-fallback { color: #9a6a1f; border-color: rgba(154, 106, 31, 0.45); }
+.core-status-pill.is-error { color: #b5452f; border-color: rgba(181, 69, 47, 0.45); }
+
+#full-loading-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(243, 238, 228, 0.82);
+  color: #4a4034;
+  font-family: "Noto Serif SC", "Songti SC", "SimSun", Georgia, serif;
+  font-size: 15px;
+  letter-spacing: 0.08em;
+  pointer-events: none;
+}
+#full-loading-mask.is-hidden { display: none; }
+#full-loading-mask.is-error { color: #b5452f; }
+
+.search-result-person,
+.search-result-quiz { color: #8a3b2e; }
+.search-results-list li.is-quiz-entry { border-top: 1px dashed rgba(90, 74, 54, 0.22); }
+
+/* Journey / route fallback card inherits original #journey-card styles. */
+#journey-card.is-hidden { display: none; }
+
+/* Compact engine status on narrow screens (still explicit, never hidden). */
+@media (max-width: 900px) {
+  .core-status-pill {
+    font-size: 0;
+    padding: 4px 6px;
+    min-width: 0;
+    line-height: 1;
+  }
+  .core-status-pill::before {
+    content: 'WASM';
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+  .core-status-pill.is-fallback::before { content: 'JS'; }
+  .core-status-pill.is-error::before { content: 'ERR'; }
+  .core-status-pill.is-loading::before { content: '…'; }
 }

@@ -1,0 +1,31 @@
+Package {
+    name: "jiangshan_full"
+    version: "0.2.0"
+    entry: "jiangshan_full.main"
+    ffi: Ffi {
+        symbols: [
+            "geo_api_version",
+            "geo_project",
+            "geo_unproject",
+            "geo_great_circle_km",
+            "geo_decode_ring",
+            "geo_point_in_ring",
+            "geo_point_in_polygon",
+            "pool_init",
+            "pool_load_vlq_ring",
+            "pool_load_raw_ring",
+            "pool_get_ring_info",
+            "pool_register_shapes",
+            "pool_point_in_shape",
+            "pool_hit_test_shapes",
+            "pool_hit_test_batch",
+            "pool_stats",
+            "pool_reset",
+            "geo_project_ring_from_pool",
+            "geo_project_points_batch",
+            "geo_nearest_points_batch",
+            "geo_layout_labels_batch"
+        ]
+        common: Link { ld_flags: ["--export-memory"] }
+    }
+}

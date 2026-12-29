@@ -1,0 +1,233 @@
+namespace jiangshan_full.geo
+
+/// ABI version for the full geospatial core (v2 extends prototype v1).
+pub fn api_version() -> i32 { 2 }
+
+// Original MercatorProjector configuration from js/app.js:
+// new MercatorProjector(1000, 700, { west: 66, east: 142, south: 14, north: 55 })
+const WIDTH: f64 = 1000.0
+const HEIGHT: f64 = 700.0
+const WEST: f64 = 66.0
+const EAST: f64 = 142.0
+const SOUTH: f64 = 14.0
+const NORTH: f64 = 55.0
+
+priv fn rad_to_deg() -> f64 { 180.0 / std.f64.PI }
+priv fn deg_to_rad() -> f64 { std.f64.PI / 180.0 }
+
+/// Original _latToMerc: log(tan(pi/4 + lat * deg2rad * 0.5)).
+priv fn lat_to_merc(lat: f64) -> f64 {
+    let x = std.f64.PI * 0.25 + (lat * deg_to_rad()) * 0.5
+    x.tan().ln()
+}
+
+priv fn span_lng() -> f64 { EAST - WEST }
+
+priv fn span_lat() -> f64 {
+    (lat_to_merc(NORTH) - lat_to_merc(SOUTH)) * rad_to_deg()
+}
+
+priv fn scale() -> f64 {
+    std.f64.min(WIDTH / span_lng(), HEIGHT / span_lat())
+}
+
+priv fn pad_x() -> f64 { (WIDTH - span_lng() * scale()) * 0.5 }
+priv fn pad_y() -> f64 { (HEIGHT - span_lat() * scale()) * 0.5 }
+priv fn north_merc() -> f64 { lat_to_merc(NORTH) }
+
+/// Projection result as a tuple; exact original toScreen operation order.
+pub fn project_xy(lng: f64, lat: f64) -> (f64, f64) {
+    let s = scale()
+    let x = (lng - WEST) * s + pad_x()
+    let y = (north_merc() - lat_to_merc(lat)) * rad_to_deg() * s + pad_y()
+    (x, y)
+}
+
+/// toScreen(lng, lat): writes [x, y] to out. Returns 0, or -1 when out.len() < 2.
+pub fn project(lng: f64, lat: f64, mut out: [f64]) -> i32 {
+    if out.len() < 2 { return -1 }
+    let (x, y) = project_xy(lng, lat)
+    out[0] = x
+    out[1] = y
+    0
+}
+
+/// toGeo(x, y): writes [lng, lat] to out. Returns 0, or -1 when out.len() < 2.
+pub fn unproject(x: f64, y: f64, mut out: [f64]) -> i32 {
+    if out.len() < 2 { return -1 }
+    let s = scale()
+    let lng = (x - pad_x()) / s + WEST
+    let merc = north_merc() - (y - pad_y()) / (s * rad_to_deg())
+    let lat = (2.0 * merc.exp().atan() - std.f64.PI * 0.5) * rad_to_deg()
+    out[0] = lng
+    out[1] = lat
+    0
+}
+
+/// greatCircleKm(coordA, coordB): haversine distance in km, exact original formula.
+pub fn great_circle_km(lng1: f64, lat1: f64, lng2: f64, lat2: f64) -> f64 {
+    let d_lat = (lat2 - lat1) * deg_to_rad()
+    let d_lng = (lng2 - lng1) * deg_to_rad()
+    let s_lat = (d_lat * 0.5).sin()
+    let s_lng = (d_lng * 0.5).sin()
+    let a = s_lat * s_lat + (lat1 * deg_to_rad()).cos() * (lat2 * deg_to_rad()).cos() * s_lng * s_lng
+    12742.0 * a.sqrt().asin()
+}
+
+/// VLQ alphabet: ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-
+/// Returns 0..63, or -1 for a byte outside the alphabet.
+priv fn vlq_value(code: u8) -> i64 {
+    if code >= 'A' && code <= 'Z' {
+        (code - 'A').to_i64()
+    } else if code >= 'a' && code <= 'z' {
+        (code - 'a').to_i64() + 26
+    } else if code >= '0' && code <= '9' {
+        (code - '0').to_i64() + 52
+    } else if code == '+' {
+        62
+    } else if code == '-' {
+        63
+    } else {
+        -1
+    }
+}
+
+/// Decode one VLQ varint at enc[*i], advancing i. Returns -1 on malformed input.
+priv fn read_varint(enc: [u8], mut i: u64) -> i64 {
+    let v: i64 = 0
+    let sh: i64 = 0
+    loop {
+        if i >= enc.len() { return -1 }
+        let b = vlq_value(enc[i])
+        i += 1
+        if b < 0 { return -1 }
+        if sh >= 35 { return -1 }
+        v |= (b & 31) << sh
+        sh += 5
+        if b < 32 { break v }
+    }
+}
+
+priv fn zigzag(v: i64) -> i64 {
+    if (v & 1) != 0 {
+        -((v >> 1) + 1)
+    } else {
+        v >> 1
+    }
+}
+
+/// Decode an atlas VLQ ring string (ASCII bytes) into interleaved f64 lng/lat pairs.
+/// Coordinates are accumulated integer hundredths, then divided by 100.0 exactly as
+/// the original JS decoder does. Returns the point count written (>= 0), -1 on
+/// malformed/truncated/overflow input, or -2 when out.len()/2 is smaller than the ring.
+pub fn decode_ring(enc: [u8], mut out: [f64]) -> i32 {
+    let cap = out.len() / 2
+    let n = enc.len()
+    let i: u64 = 0
+    let x: i64 = 0
+    let y: i64 = 0
+    let count: u64 = 0
+    while i < n {
+        let vx = read_varint(enc, mut i)
+        if vx < 0 { return -1 }
+        let vy = read_varint(enc, mut i)
+        if vy < 0 { return -1 }
+        x += zigzag(vx)
+        y += zigzag(vy)
+        if count >= cap { return -2 }
+        out[count * 2] = x.to_f64() / 100.0
+        out[count * 2 + 1] = y.to_f64() / 100.0
+        count += 1
+    }
+    count.to_i32()
+}
+
+/// Count the points in an encoded VLQ ring without writing coordinates.
+/// Returns point count (>= 0) or -1 on malformed/truncated/overflow input.
+pub fn decode_ring_count(enc: [u8]) -> i32 {
+    let n = enc.len()
+    let i: u64 = 0
+    let count: u64 = 0
+    while i < n {
+        let vx = read_varint(enc, mut i)
+        if vx < 0 { return -1 }
+        let vy = read_varint(enc, mut i)
+        if vy < 0 { return -1 }
+        count += 1
+    }
+    count.to_i32()
+}
+
+/// Exact original ray casting for one ring (point index range [start, end)).
+priv fn ring_contains(lng: f64, lat: f64, pts: [f64], start: u64, end: u64) -> bool {
+    let inside = false
+    if end <= start { return false }
+    let j = end - 1
+    for i in start..end {
+        let xi = pts[i * 2]
+        let yi = pts[i * 2 + 1]
+        let xj = pts[j * 2]
+        let yj = pts[j * 2 + 1]
+        if ((yi > lat) != (yj > lat)) && lng < ((xj - xi) * (lat - yi)) / (yj - yi + 1e-12) + xi {
+            inside = !inside
+        }
+        j = i
+    }
+    inside
+}
+
+/// pointInRing(lng, lat, ring): pts is interleaved lng/lat f64 pairs.
+/// Returns 1 inside, 0 outside, -1 when pts.len() is odd or has fewer than 3 points.
+pub fn point_in_ring(lng: f64, lat: f64, pts: [f64]) -> i32 {
+    if pts.len() < 6 || pts.len() % 2 != 0 { return -1 }
+    let n = pts.len() / 2
+    if ring_contains(lng, lat, pts, 0, n) { 1 } else { 0 }
+}
+
+/// pointInPolygonRings(lng, lat, rings): pts holds all rings interleaved;
+/// ring_offsets has ring_count + 1 entries of point indices (not f64 indices),
+/// starting at 0 and ending at total point count. Ring 0 is the outer ring, the
+/// rest are holes. Returns 1 inside outer and outside every hole, else 0;
+/// -1 on invalid input.
+pub fn point_in_polygon(lng: f64, lat: f64, pts: [f64], ring_offsets: [u32]) -> i32 {
+    if pts.len() % 2 != 0 { return -1 }
+    let total_points = pts.len() / 2
+    let ring_count = ring_offsets.len()
+    if ring_count < 2 { return -1 }
+    if ring_offsets[0].to_u64() != 0 { return -1 }
+    if ring_offsets[ring_count - 1].to_u64() != total_points { return -1 }
+    for k in 0..ring_count - 1 {
+        let start = ring_offsets[k].to_u64()
+        let end = ring_offsets[k + 1].to_u64()
+        if end < start || end > total_points { return -1 }
+        if end - start < 3 { return -1 }
+    }
+    let outer_end = ring_offsets[1].to_u64()
+    if !ring_contains(lng, lat, pts, 0, outer_end) { return 0 }
+    for k in 1..ring_count - 1 {
+        let start = ring_offsets[k].to_u64()
+        let end = ring_offsets[k + 1].to_u64()
+        if ring_contains(lng, lat, pts, start, end) { return 0 }
+    }
+    1
+}
+
+/// Batch project interleaved lng/lat points into interleaved screen x/y.
+/// Returns point count, -1 for odd input, -2 when out_xy is too small.
+pub fn project_points_batch(in_pts: [f64], mut out_xy: [f64]) -> i32 {
+    if in_pts.len() % 2 != 0 { return -1 }
+    if out_xy.len() < in_pts.len() { return -2 }
+    let n = in_pts.len() / 2
+    for i in 0..n {
+        let (x, y) = project_xy(in_pts[i * 2], in_pts[i * 2 + 1])
+        out_xy[i * 2] = x
+        out_xy[i * 2 + 1] = y
+    }
+    n.to_i32()
+}
+
+/// Project a resident pool ring for SVG rendering. Delegates to spatial.blood,
+/// which owns the resident ring pool. See GEO_FULL_CONTRACT.md for output layout.
+pub fn project_ring_from_pool(ring_id: u32, orient_hole: i32, smooth: i32, mut out_buf: [f64]) -> i32 needs { std.Unsafe } {
+    jiangshan_full.spatial.project_ring_from_pool(ring_id, orient_hole, smooth, mut out_buf)
+}

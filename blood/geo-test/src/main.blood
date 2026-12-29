@@ -1,0 +1,76 @@
+namespace fullgeotest.main
+
+@export("geo_api_version")
+pub fn geo_api_version() -> i32 { jiangshan_full.geo.api_version() }
+
+@export("geo_project")
+pub fn geo_project(lng: f64, lat: f64, mut out: [f64]) -> i32 { jiangshan_full.geo.project(lng, lat, mut out) }
+
+@export("geo_unproject")
+pub fn geo_unproject(x: f64, y: f64, mut out: [f64]) -> i32 { jiangshan_full.geo.unproject(x, y, mut out) }
+
+@export("geo_great_circle_km")
+pub fn geo_great_circle_km(lng1: f64, lat1: f64, lng2: f64, lat2: f64) -> f64 { jiangshan_full.geo.great_circle_km(lng1, lat1, lng2, lat2) }
+
+@export("geo_decode_ring")
+pub fn geo_decode_ring(enc: [u8], mut out: [f64]) -> i32 { jiangshan_full.geo.decode_ring(enc, mut out) }
+
+@export("geo_point_in_ring")
+pub fn geo_point_in_ring(lng: f64, lat: f64, pts: [f64]) -> i32 { jiangshan_full.geo.point_in_ring(lng, lat, pts) }
+
+@export("geo_point_in_polygon")
+pub fn geo_point_in_polygon(lng: f64, lat: f64, pts: [f64], ring_offsets: [u32]) -> i32 { jiangshan_full.geo.point_in_polygon(lng, lat, pts, ring_offsets) }
+
+@export("geo_project_points_batch")
+pub fn geo_project_points_batch(in_pts: [f64], mut out_xy: [f64]) -> i32 { jiangshan_full.geo.project_points_batch(in_pts, mut out_xy) }
+
+@export("geo_project_ring_from_pool")
+pub fn geo_project_ring_from_pool(ring_id: u32, orient_hole: i32, smooth: i32, mut out_buf: [f64]) -> i32 {
+    provide { std.Unsafe } { jiangshan_full.geo.project_ring_from_pool(ring_id, orient_hole, smooth, mut out_buf) }
+}
+
+@export("pool_init")
+pub fn pool_init(max_rings: u32, max_points: u32) -> i32 { provide { std.Unsafe } { jiangshan_full.spatial.pool_init(max_rings, max_points) } }
+
+@export("pool_load_vlq_ring")
+pub fn pool_load_vlq_ring(ring_id: u32, enc: [u8]) -> i32 { provide { std.Unsafe } { jiangshan_full.spatial.pool_load_vlq_ring(ring_id, enc) } }
+
+@export("pool_load_raw_ring")
+pub fn pool_load_raw_ring(ring_id: u32, pts: [f64]) -> i32 { provide { std.Unsafe } { jiangshan_full.spatial.pool_load_raw_ring(ring_id, pts) } }
+
+@export("pool_get_ring_info")
+pub fn pool_get_ring_info(ring_id: u32, mut out_meta: [f64]) -> i32 { provide { std.Unsafe } { jiangshan_full.spatial.pool_get_ring_info(ring_id, mut out_meta) } }
+
+@export("pool_register_shapes")
+pub fn pool_register_shapes(ring_ids: [u32], poly_ring_offsets: [u32], shape_poly_offsets: [u32]) -> i32 {
+    provide { std.Unsafe } { jiangshan_full.spatial.pool_register_shapes(ring_ids, poly_ring_offsets, shape_poly_offsets) }
+}
+
+@export("pool_point_in_shape")
+pub fn pool_point_in_shape(shape_id: u32, lng: f64, lat: f64) -> i32 { provide { std.Unsafe } { jiangshan_full.spatial.pool_point_in_shape(shape_id, lng, lat) } }
+
+@export("pool_hit_test_shapes")
+pub fn pool_hit_test_shapes(shape_ids: [u32], lng: f64, lat: f64, mut out_hits: [u32]) -> i32 {
+    provide { std.Unsafe } { jiangshan_full.spatial.pool_hit_test_shapes(shape_ids, lng, lat, mut out_hits) }
+}
+
+@export("pool_hit_test_batch")
+pub fn pool_hit_test_batch(shape_ids: [u32], query_pts: [f64], mut out_counts: [u32], mut out_first_hit: [i32]) -> i32 {
+    provide { std.Unsafe } { jiangshan_full.spatial.pool_hit_test_batch(shape_ids, query_pts, mut out_counts, mut out_first_hit) }
+}
+
+@export("pool_stats")
+pub fn pool_stats(mut out_stats: [u32]) -> i32 { provide { std.Unsafe } { jiangshan_full.spatial.pool_stats(mut out_stats) } }
+
+@export("pool_reset")
+pub fn pool_reset() -> i32 { provide { std.Unsafe } { jiangshan_full.spatial.pool_reset() } }
+
+@export("geo_nearest_points_batch")
+pub fn geo_nearest_points_batch(target_lng: f64, target_lat: f64, pts: [f64], k: u32, mut out_idx: [u32], mut out_km: [f64]) -> i32 {
+    jiangshan_full.spatial.nearest_points_batch(target_lng, target_lat, pts, k, mut out_idx, mut out_km)
+}
+
+@export("geo_layout_labels_batch")
+pub fn geo_layout_labels_batch(boxes: [f64], priorities: [i32], mut out_visible: [u8]) -> i32 {
+    jiangshan_full.layout.layout_labels_batch(boxes, priorities, mut out_visible)
+}
